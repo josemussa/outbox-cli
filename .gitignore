@@ -1,0 +1,6 @@
+/dist/
+/outbox
+/outbox.exe
+*.passport
+webhooks.json
+watch-state.json
