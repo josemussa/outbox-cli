@@ -6,22 +6,30 @@ Optional CLI helper and multi-agent webhook/command dispatcher for [outbox.pm](h
 
 ## Install
 
-### Download a prebuilt binary
+### macOS & Linux (one-liner)
 
-Grab the latest archive for macOS (`arm64` / `amd64`), Linux (`amd64` / `arm64`), or Windows (`amd64`) from [Releases](https://github.com/josemussa/outbox-cli/releases) (or from the latest [CI workflow artifacts](https://github.com/josemussa/outbox-cli/actions)).
+Downloads the latest GitHub Release for your OS/arch, verifies its SHA-256 checksum, and installs `outbox` to `/usr/local/bin` (or `~/.local/bin` if not writable):
 
 ```bash
-# Example (macOS Apple Silicon)
-tar -xzf outbox_*_darwin_arm64.tar.gz
-sudo mv outbox /usr/local/bin/
-outbox version
+curl -fsSL https://raw.githubusercontent.com/josemussa/outbox-cli/main/install.sh | sh
 ```
 
-### Build from source (Go 1.24+)
+### Windows (PowerShell)
+
+```powershell
+$tag = (Invoke-RestMethod https://api.github.com/repos/josemussa/outbox-cli/releases/latest).tag_name
+Invoke-WebRequest "https://github.com/josemussa/outbox-cli/releases/download/$tag/outbox_${tag}_windows_amd64.zip" -OutFile outbox.zip
+Expand-Archive outbox.zip -DestinationPath "$HOME\.local\bin" -Force
+Remove-Item outbox.zip
+```
+
+### Go (from source)
 
 ```bash
 go install github.com/josemussa/outbox-cli/cmd/outbox@latest
 ```
+
+Manual downloads and `checksums.txt` are also available on [Releases](https://github.com/josemussa/outbox-cli/releases).
 
 ## Commands
 
