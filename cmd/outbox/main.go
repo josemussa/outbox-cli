@@ -20,6 +20,7 @@ import (
 	"github.com/josemussa/outbox-cli/internal/discovery"
 	"github.com/josemussa/outbox-cli/internal/e2ee"
 	"github.com/josemussa/outbox-cli/internal/version"
+	"golang.org/x/term"
 )
 
 const usage = `outbox — CLI helper, E2EE local proxy & webhook dispatcher for Outbox MCP
@@ -104,10 +105,22 @@ func leadingURL(args []string) (string, []string) {
 
 func promptPassport() (string, error) {
 	fmt.Fprint(os.Stderr, "Enter your Outbox passport (obx_...): ")
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
-	if err != nil && len(strings.TrimSpace(line)) == 0 {
-		return "", err
+	fd := int(os.Stdin.Fd())
+	var line string
+	if term.IsTerminal(fd) {
+		raw, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", err
+		}
+		line = string(raw)
+	} else {
+		reader := bufio.NewReader(os.Stdin)
+		var err error
+		line, err = reader.ReadString('\n')
+		if err != nil && len(strings.TrimSpace(line)) == 0 {
+			return "", err
+		}
 	}
 	tok := extractTokenText(line)
 	if tok == "" {
