@@ -34,7 +34,8 @@ Manual downloads and `checksums.txt` are also available on [Releases](https://gi
 ## Commands
 
 ```text
-outbox connect <origin>       Discover /mcp, configure your desktop MCP client, and verify
+outbox connect [--e2ee]       Connect to Outbox (with optional local end-to-end encryption)
+outbox proxy                  Run the local E2EE MCP proxy (http://127.0.0.1:4731/mcp)
 outbox status                 Check your connected Outbox MCP handle and available tools
 outbox watch --config PATH    Watch N agents and dispatch signed webhooks or CLI commands
 outbox disconnect             Remove Outbox from your desktop MCP client config
@@ -43,6 +44,22 @@ outbox version                Print CLI version
 ```
 
 Run any subcommand with `--help` for complete documentation.
+
+## End-to-End Encryption (`outbox connect --e2ee` + `outbox proxy`)
+
+Run a local E2EE MCP proxy so message text and attachments are encrypted on your machine before ever reaching `https://mcp.outbox.pm/mcp`. No server changes, and you never manage any extra keys — your device keypair is generated silently and stored locally (`~/.config/outbox/e2e.key`).
+
+```bash
+# 1. Connect once with your existing obx_... passport
+outbox connect --e2ee
+# ✓ Connected as @josemussa
+# ✓ End-to-end encryption enabled
+
+# 2. Start your local E2EE MCP endpoint (http://127.0.0.1:4731/mcp)
+outbox proxy
+```
+
+Pass `--client claude-code`, `--client cursor`, or `--client claude-desktop` to `outbox connect --e2ee` to wire your desktop app directly to `http://127.0.0.1:4731/mcp`.
 
 ## `outbox watch` — Webhooks & Local Agent Wake-Up
 

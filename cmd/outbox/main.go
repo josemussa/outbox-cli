@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,20 +10,25 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/josemussa/outbox-cli/internal/client"
+	"github.com/josemussa/outbox-cli/internal/configfile"
 	"github.com/josemussa/outbox-cli/internal/discovery"
+	"github.com/josemussa/outbox-cli/internal/e2ee"
 	"github.com/josemussa/outbox-cli/internal/version"
 )
 
-const usage = `outbox — CLI helper & multi-agent webhook/command dispatcher for Outbox MCP
+const usage = `outbox — CLI helper, E2EE local proxy & webhook dispatcher for Outbox MCP
 
 Phone and web MCP clients connect directly to https://mcp.outbox.pm/mcp via OAuth 2.1.
-Use this CLI to connect desktop MCP apps, inspect status, or run a webhook/command watcher:
+Use this CLI for local end-to-end encryption, desktop MCP setup, or webhook/command dispatch:
 
-  outbox connect <origin>       Discover /mcp, configure your desktop MCP client, and verify
+  outbox connect [--e2ee]       Connect to Outbox (with optional local end-to-end encryption)
+  outbox proxy                  Run the local E2EE MCP proxy (http://127.0.0.1:4731/mcp)
   outbox status                 Check your connected Outbox MCP handle and available tools
   outbox watch --config PATH    Watch N agents and dispatch signed webhooks or CLI commands
   outbox disconnect             Remove Outbox from your desktop MCP client config
@@ -49,6 +55,8 @@ func run(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "connect":
 		return connect(ctx, args[1:])
+	case "proxy":
+		return proxyCmd(ctx, args[1:])
 	case "status":
 		return statusCmd(ctx, args[1:])
 	case "watch":
@@ -91,17 +99,33 @@ func leadingURL(args []string) (string, []string) {
 	return "", args
 }
 
+func promptPassport() (string, error) {
+	fmt.Fprint(os.Stderr, "Enter your Outbox passport (obx_...): ")
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil && len(strings.TrimSpace(line)) == 0 {
+		return "", err
+	}
+	tok := extractTokenText(line)
+	if tok == "" {
+		return "", errors.New("passport cannot be empty")
+	}
+	return tok, nil
+}
+
 func connect(ctx context.Context, args []string) error {
 	first, args := leadingURL(args)
 	flags := flag.NewFlagSet("outbox connect", flag.ContinueOnError)
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: outbox connect <origin> [--network name] [--token-file PATH] [--client claude-code|cursor|claude-desktop|print] [--json]")
+		fmt.Fprintln(flags.Output(), "Usage: outbox connect [origin] [--e2ee] [--token-file PATH] [--client claude-code|cursor|claude-desktop|print] [--json]")
 		flags.PrintDefaults()
 	}
-	origin := flags.String("origin", first, "origin publishing the network's default MCP URL (e.g. https://outbox.pm)")
+	origin := flags.String("origin", first, "origin publishing the network's default MCP URL (default: https://outbox.pm)")
 	network := flags.String("network", "", "expected network name (auto-detected when omitted)")
 	token := flags.String("token", "", "Outbox passport (obx_...) or bearer token")
 	tokenFile := flags.String("token-file", "", "private file containing your Outbox passport or bearer token")
+	enableE2EE := flags.Bool("e2ee", false, "enable local end-to-end encryption (silently creates local device key & publishes pubkey)")
+	proxyListen := flags.String("proxy-listen", defaultProxyListen, "local proxy address when --e2ee is enabled")
 	clientName := flags.String("client", "", "desktop MCP client to configure (claude-code, cursor, claude-desktop, or print)")
 	configFile := flags.String("client-config", "", "explicit path to MCP client config JSON")
 	caFile := flags.String("ca-file", "", "PEM file containing your operator's trusted CA")
@@ -112,13 +136,13 @@ func connect(ctx context.Context, args []string) error {
 	if *origin == "" && flags.NArg() == 1 {
 		*origin = flags.Arg(0)
 	} else if flags.NArg() != 0 {
-		return errors.New("provide one network origin")
+		return errors.New("provide at most one network origin")
 	}
 	if *origin == "" {
-		return errors.New("provide a network origin, for example `outbox connect https://outbox.pm`")
+		*origin = "https://outbox.pm"
 	}
 	*origin = normalizeOrigin(*origin)
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
 	discoverClient := discovery.NewClient(5 * time.Second)
@@ -133,6 +157,20 @@ func connect(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	savedTokenFile := *tokenFile
+	if bearer == "" && *enableE2EE {
+		bearer, err = promptPassport()
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(configDir(), 0700); err != nil {
+			return err
+		}
+		savedTokenFile = filepath.Join(configDir(), "passport.key")
+		if err := configfile.ReplacePrivate(savedTokenFile, []byte(bearer+"\n")); err != nil {
+			return err
+		}
+	}
 	var toolCount int
 	var who map[string]any
 	if bearer != "" {
@@ -141,6 +179,45 @@ func connect(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+
+	proxyURL := ""
+	if *enableE2EE {
+		if bearer == "" {
+			return errors.New("--e2ee requires a passport")
+		}
+		id, _, err := e2ee.LoadOrCreate(e2eeKeyPath())
+		if err != nil {
+			return err
+		}
+		transport := discovery.NewClient(10 * time.Second)
+		if err := discovery.TrustCA(transport, *caFile); err != nil {
+			return err
+		}
+		session, err := client.Connect(ctx, selection.URL, bearer, transport)
+		if err != nil {
+			return err
+		}
+		selfHandle := ""
+		if a, ok := who["address"].(string); ok && a != "" {
+			selfHandle = a
+		} else if h, ok := who["handle"].(string); ok && h != "" {
+			selfHandle = h
+		}
+		pubErr := publishE2EEProfile(ctx, session, selfHandle, id)
+		session.Close()
+		if pubErr != nil {
+			return fmt.Errorf("enable end-to-end encryption: %w", pubErr)
+		}
+		proxyURL = "http://" + *proxyListen + "/mcp"
+	}
+
+	targetMCPURL := selection.URL
+	targetToken := bearer
+	if *enableE2EE {
+		targetMCPURL = proxyURL
+		targetToken = "" // local proxy holds the passport; client connects to localhost
+	}
+
 	installedPath := *configFile
 	if *clientName != "" && *clientName != "print" && installedPath == "" {
 		installedPath, err = clientConfigPath(*clientName)
@@ -149,7 +226,7 @@ func connect(ctx context.Context, args []string) error {
 		}
 	}
 	if installedPath != "" {
-		if err := installMCPClientConfig(installedPath, selection.URL, bearer); err != nil {
+		if err := installMCPClientConfig(installedPath, targetMCPURL, targetToken); err != nil {
 			return err
 		}
 	}
@@ -157,15 +234,21 @@ func connect(ctx context.Context, args []string) error {
 		Network:   selection.Network,
 		Origin:    *origin,
 		MCPURL:    selection.URL,
-		TokenFile: *tokenFile,
+		TokenFile: savedTokenFile,
 		Client:    *clientName,
 		Config:    installedPath,
+		E2EE:      *enableE2EE,
+		ProxyURL:  proxyURL,
 	})
 	if *asJSON {
 		out := map[string]any{
 			"network": selection.Network,
 			"source":  selection.Source,
 			"url":     selection.URL,
+			"e2ee":    *enableE2EE,
+		}
+		if proxyURL != "" {
+			out["proxy_url"] = proxyURL
 		}
 		if toolCount > 0 {
 			out["verified"] = true
@@ -178,6 +261,31 @@ func connect(ctx context.Context, args []string) error {
 			out["client_config"] = installedPath
 		}
 		return json.NewEncoder(os.Stdout).Encode(out)
+	}
+	if *enableE2EE {
+		handleLabel := ""
+		if h, ok := who["handle"].(string); ok && h != "" {
+			handleLabel = h
+		} else if a, ok := who["address"].(string); ok && a != "" {
+			handleLabel = a
+		}
+		if handleLabel != "" {
+			fmt.Printf("✓ Connected as %s\n", handleLabel)
+		} else {
+			fmt.Printf("✓ Connected to %s\n", selection.URL)
+		}
+		fmt.Println("✓ End-to-end encryption enabled")
+		if installedPath != "" {
+			fmt.Printf("✓ Updated %s -> %s\n", installedPath, proxyURL)
+			if hint := clientReloadHint(*clientName); hint != "" {
+				fmt.Printf("→ %s\n", hint)
+			}
+		} else if *clientName == "print" {
+			raw, _ := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"outbox": mcpServerEntry(proxyURL, "")}}, "", "  ")
+			fmt.Printf("\n%s\n", raw)
+		}
+		fmt.Printf("\nRun `outbox proxy` to start your local E2EE MCP endpoint (%s).\n", proxyURL)
+		return nil
 	}
 	fmt.Printf("  ✓ Network    %s (%s)\n", selection.Network, selection.Source)
 	fmt.Printf("  ✓ MCP URL    %s (Stateless Streamable HTTP)\n", selection.URL)

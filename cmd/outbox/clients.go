@@ -24,6 +24,8 @@ type savedConnection struct {
 	TokenFile string `json:"token_file,omitempty"`
 	Client    string `json:"client,omitempty"`
 	Config    string `json:"config_path,omitempty"`
+	E2EE      bool   `json:"e2ee,omitempty"`
+	ProxyURL  string `json:"proxy_url,omitempty"`
 }
 
 func configDir() string {
