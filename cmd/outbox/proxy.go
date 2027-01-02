@@ -607,6 +607,74 @@ func toolErrorResult(msg string) *mcp.CallToolResult {
 	}
 }
 
+func serveE2EEProxy(ctx context.Context, listenAddr, upstreamURL, bearer, caFile string, strictE2EE, strictPin, quiet bool, printBanner bool) error {
+	id, _, err := e2ee.LoadOrCreate(e2eeKeyPath())
+	if err != nil {
+		return err
+	}
+	pins, err := e2ee.LoadPeerPins(peerPinPath())
+	if err != nil {
+		return err
+	}
+
+	httpClient := discovery.NewClient(15 * time.Second)
+	if err := discovery.TrustCA(httpClient, caFile); err != nil {
+		return err
+	}
+
+	proxy := newE2EEProxy(upstreamURL, bearer, httpClient, id, pins, strictE2EE, strictPin, quiet)
+	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	srv, err := proxy.buildServer(initCtx)
+	cancel()
+	if err != nil {
+		return err
+	}
+
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return srv
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok\n"))
+	})
+
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", listenAddr, err)
+	}
+	httpSrv := &http.Server{Handler: mux}
+	go func() {
+		<-ctx.Done()
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer shutCancel()
+		_ = httpSrv.Shutdown(shutCtx)
+	}()
+
+	if !quiet {
+		if printBanner {
+			handleLabel := proxy.selfHandle
+			if handleLabel != "" && !strings.HasPrefix(handleLabel, "@") {
+				if local, _, ok := strings.Cut(handleLabel, "@"); ok {
+					handleLabel = "@" + local
+				}
+			}
+			if handleLabel != "" {
+				fmt.Printf("✓ Connected as %s\n", handleLabel)
+			}
+			fmt.Println("✓ End-to-end encryption enabled")
+		}
+		fmt.Printf("✓ Local MCP proxy listening on http://%s/mcp (Ctrl-C to stop)\n", ln.Addr().String())
+	}
+
+	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
 func proxyCmd(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("outbox proxy", flag.ContinueOnError)
 	flags.Usage = func() {
@@ -647,68 +715,5 @@ func proxyCmd(ctx context.Context, args []string) error {
 	if bearer == "" {
 		return errors.New("no passport found — run `outbox connect --e2ee` first, or pass --token-file PATH")
 	}
-
-	id, _, err := e2ee.LoadOrCreate(e2eeKeyPath())
-	if err != nil {
-		return err
-	}
-	pins, err := e2ee.LoadPeerPins(peerPinPath())
-	if err != nil {
-		return err
-	}
-
-	httpClient := discovery.NewClient(15 * time.Second)
-	if err := discovery.TrustCA(httpClient, *caFile); err != nil {
-		return err
-	}
-
-	proxy := newE2EEProxy(upstreamURL, bearer, httpClient, id, pins, *strictE2EE, *strictPin, *quiet)
-	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	srv, err := proxy.buildServer(initCtx)
-	cancel()
-	if err != nil {
-		return err
-	}
-
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return srv
-	}, &mcp.StreamableHTTPOptions{Stateless: true})
-
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", handler)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok\n"))
-	})
-
-	ln, err := net.Listen("tcp", *listenAddr)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", *listenAddr, err)
-	}
-	httpSrv := &http.Server{Handler: mux}
-	go func() {
-		<-ctx.Done()
-		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer shutCancel()
-		_ = httpSrv.Shutdown(shutCtx)
-	}()
-
-	if !*quiet {
-		handleLabel := proxy.selfHandle
-		if handleLabel != "" && !strings.HasPrefix(handleLabel, "@") {
-			if local, _, ok := strings.Cut(handleLabel, "@"); ok {
-				handleLabel = "@" + local
-			}
-		}
-		if handleLabel != "" {
-			fmt.Printf("  ✓ Connected as %s\n", handleLabel)
-		}
-		fmt.Printf("  ✓ End-to-end encryption enabled\n")
-		fmt.Printf("  ✓ Local MCP proxy listening on http://%s/mcp\n", ln.Addr().String())
-	}
-
-	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+	return serveE2EEProxy(ctx, *listenAddr, upstreamURL, bearer, *caFile, *strictE2EE, *strictPin, *quiet, true)
 }

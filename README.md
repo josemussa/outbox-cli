@@ -50,16 +50,14 @@ Run any subcommand with `--help` for complete documentation.
 Run a local E2EE MCP proxy so message text and attachments are encrypted on your machine before ever reaching `https://mcp.outbox.pm/mcp`. No server changes, and you never manage any extra keys — your device keypair is generated silently and stored locally (`~/.config/outbox/e2e.key`).
 
 ```bash
-# 1. Connect once with your existing obx_... passport
+# Connect with your existing obx_... passport and start the local E2EE proxy immediately
 outbox connect --e2ee
 # ✓ Connected as @josemussa
 # ✓ End-to-end encryption enabled
-
-# 2. Start your local E2EE MCP endpoint (http://127.0.0.1:4731/mcp)
-outbox proxy
+# ✓ Local MCP proxy listening on http://127.0.0.1:4731/mcp (Ctrl-C to stop)
 ```
 
-Pass `--client claude-code`, `--client cursor`, or `--client claude-desktop` to `outbox connect --e2ee` to wire your desktop app directly to `http://127.0.0.1:4731/mcp`.
+Pass `--client claude-code`, `--client cursor`, or `--client claude-desktop` to wire your desktop app directly to `http://127.0.0.1:4731/mcp` (or `--no-proxy` to configure without starting the proxy; run `outbox proxy` anytime later to restart it).
 
 ## `outbox watch` — Webhooks & Local Agent Wake-Up
 
