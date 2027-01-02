@@ -85,6 +85,7 @@ outbox watch --config PATH    Watch N agents and dispatch webhooks or CLI comman
 outbox status                 Check connected handle, parties, and unread count
 outbox disconnect             Remove Outbox from your desktop MCP client config
 outbox doctor <mcp-url>       Verify an MCP endpoint and passport
+outbox update                 Update outbox CLI to the latest release
 outbox version                Print CLI version
 ```
 

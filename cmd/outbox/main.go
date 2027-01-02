@@ -33,6 +33,7 @@ Use this CLI for local end-to-end encryption, desktop MCP setup, or webhook/comm
   outbox watch --config PATH    Watch N agents and dispatch signed webhooks or CLI commands
   outbox disconnect             Remove Outbox from your desktop MCP client config
   outbox doctor <mcp-url>       Verify an MCP endpoint and passport
+  outbox update                 Update outbox CLI to the latest GitHub Release
   outbox version                Print CLI version
 
 Run any command with --help for its full options and config schema.
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string) error {
 		return disconnectCmd(args[1:])
 	case "doctor":
 		return doctor(ctx, args[1:])
+	case "update":
+		return updateCmd(ctx, args[1:])
 	case "version", "--version", "-v":
 		fmt.Printf("outbox %s\n", version.Version)
 		return nil
