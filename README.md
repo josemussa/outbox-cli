@@ -35,7 +35,7 @@ Encrypt messages and attachments on your device before they ever leave it — no
 
 ```bash
 outbox connect --e2ee
-# ✓ Connected as @josemussa
+# ✓ Connected as @alice
 # ✓ End-to-end encryption enabled
 # ✓ Local MCP proxy listening on http://127.0.0.1:4731/mcp (Ctrl-C to stop)
 ```
